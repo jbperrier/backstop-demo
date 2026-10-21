@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>[hidden]{display:none!important}</style>
+<title>Backstop Sentinel Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Fraunces:opsz,wght@9..144,600&display=swap">
+<style>
+  /* Layout: ops console. Header + demo controls, summary strip, then a two-column body:
+     jobs and dead-letter queue (left), Sentinel pipeline and alert feed (right). */
+  :root {
+    color-scheme: light;
+    --bg: #f3f4f1;
+    --surface: #ffffff;
+    --surface-2: #eceee9;
+    --line: #d9dcd5;
+    --ink: #1b2420;
+    --ink-2: #5b655f;
+    --accent: #0f6b5c;
+    --accent-ink: #ffffff;
+    --good: #1c7a45;
+    --good-bg: #dff1e5;
+    --warn: #8a5a00;
+    --warn-bg: #fbecc8;
+    --crit: #b3261e;
+    --crit-bg: #fadbd8;
+    --idle-bg: #e3e6e0;
+    --font-display: "Fraunces", Georgia, serif;
+    --font-body: "IBM Plex Sans", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #111713; --surface: #18201b; --surface-2: #202a24; --line: #2b372f;
+      --ink: #e5ebe6; --ink-2: #9aa89f; --accent: #4fc0a8; --accent-ink: #0c1612;
+      --good: #5fd08c; --good-bg: #17331f; --warn: #f0c35a; --warn-bg: #3a2e0e;
+      --crit: #ff8a80; --crit-bg: #3d1a17; --idle-bg: #26302a;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111713; --surface: #18201b; --surface-2: #202a24; --line: #2b372f;
+    --ink: #e5ebe6; --ink-2: #9aa89f; --accent: #4fc0a8; --accent-ink: #0c1612;
+    --good: #5fd08c; --good-bg: #17331f; --warn: #f0c35a; --warn-bg: #3a2e0e;
+    --crit: #ff8a80; --crit-bg: #3d1a17; --idle-bg: #26302a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 var(--font-body);
+    padding-block: 20px 56px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 18px; }
+  h1 { font: 600 1.7rem/1.15 var(--font-display); margin: 0; text-wrap: balance; }
+  h2 { font: 600 0.72rem/1 var(--font-body); letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-2); margin: 0 0 12px; }
+  .mono { font-family: var(--font-mono); font-size: 0.82rem; }
+  .muted { color: var(--ink-2); }
+  button { font: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  header { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; justify-content: space-between; }
+  header p { margin: 4px 0 0; color: var(--ink-2); max-width: 56ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 8px 14px; border-radius: 6px; font-weight: 500; }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.danger { border-color: var(--crit); color: var(--crit); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .banner { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-size: 0.85rem; }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .summary > div { background: var(--surface); padding: 12px 16px; }
+  .summary b { display: block; font: 500 1.35rem/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+  .summary span { font-size: 0.78rem; color: var(--ink-2); }
+  #health.ok { color: var(--good); } #health.warn { color: var(--warn); } #health.crit { color: var(--crit); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .body { grid-template-columns: 1fr; } }
+  .col { display: grid; gap: 18px; min-width: 0; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  th { text-align: left; font-size: 0.7rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-2); font-weight: 600; padding: 0 10px 8px 0; white-space: nowrap; }
+  td { padding: 9px 10px 9px 0; border-top: 1px solid var(--line); vertical-align: middle; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.flash td { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: var(--warn-bg); } to { background: transparent; } }
+
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: var(--good-bg); color: var(--good); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.crit { background: var(--crit-bg); color: var(--crit); }
+  .pill.idle { background: var(--idle-bg); color: var(--ink-2); }
+
+  .spark { display: block; width: 96px; height: 22px; }
+  .spark rect { fill: var(--good); opacity: 0.55; }
+  .spark rect.bad { fill: var(--crit); opacity: 1; }
+
+  .empty { color: var(--ink-2); padding: 14px 0 4px; font-size: 0.86rem; }
+
+  /* Sentinel pipeline */
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .steps li { display: grid; grid-template-columns: 22px 1fr; gap: 12px; padding-bottom: 14px; position: relative; }
+  .steps li:last-child { padding-bottom: 0; }
+  .steps li::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 2px; background: var(--line); }
+  .steps li:last-child::before { display: none; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); display: grid; place-items: center; font: 600 0.68rem var(--font-mono); color: var(--ink-2); z-index: 1; }
+  .steps li.active .dot { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+  .steps li.done .dot { border-color: var(--good); background: var(--good); color: var(--bg); }
+  .steps li.fail .dot { border-color: var(--crit); background: var(--crit); color: var(--bg); }
+  .steps strong { display: block; font-weight: 600; }
+  .steps .note { color: var(--ink-2); font-size: 0.82rem; min-height: 1.2em; }
+  .steps li.idle strong { color: var(--ink-2); }
+
+  /* Alerts */
+  .alerts { display: grid; gap: 10px; }
+  .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 10px 12px; background: var(--surface-2); animation: slide 0.35s ease-out; }
+  .alert.p0 { border-left-color: var(--crit); }
+  .alert.p2 { border-left-color: var(--warn); }
+  .alert.ok { border-left-color: var(--good); }
+  @keyframes slide { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .alert .top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 4px; }
+  .chan { font: 500 0.72rem var(--font-mono); padding: 1px 7px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line); }
+  .alert .when { margin-left: auto; font: 0.72rem var(--font-mono); color: var(--ink-2); }
+  .alert p { margin: 0; font-size: 0.85rem; }
+
+  footer { color: var(--ink-2); font-size: 0.8rem; max-width: 80ch; }
+  @media (prefers-reduced-motion: reduce) { .alert, tr.flash td { animation: none; } }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Backstop Sentinel</h1>
+      <p>Syncs between the CRM, outbound tool, meeting notes and enrichment run on schedules. The Sentinel watches the results, retries failures, and calls a person only when it must.</p>
+    </div>
+    <div class="controls">
+      <button class="btn danger" id="runA">Simulate temporary outage</button>
+      <button class="btn danger" id="runB">Simulate expired credential</button>
+      <button class="btn" id="reset">Reset</button>
+    </div>
+  </header>
+
+  <div class="banner">Demo with sample data. Company, job names, counts and alerts are invented. No live system is connected.</div>
+
+  <section class="summary" aria-label="Summary">
+    <div><b id="health" class="ok">Healthy</b><span>Overall status</span></div>
+    <div><b id="sCalls">0</b><span>Runs, last 24h</span></div>
+    <div><b id="sErr">0</b><span>Errors, last 24h</span></div>
+    <div><b id="sDlq">0</b><span>Open in dead-letter queue</span></div>
+    <div><b id="sClock">Mon 09:00</b><span>Demo clock</span></div>
+  </section>
+
+  <div class="body">
+    <div class="col">
+      <section class="panel">
+        <h2>Jobs and webhooks</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Job</th><th>Status</th><th class="num">Runs</th><th class="num">Errors</th><th>24h</th><th>Last run</th></tr></thead>
+            <tbody id="jobs"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Dead-letter queue</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Event</th><th>Job</th><th>Error</th><th class="num">Tries</th><th>State</th></tr></thead>
+            <tbody id="dlq"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="dlqEmpty">No failed events. Every event was delivered.</div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>What the Sentinel does</h2>
+        <ol class="steps" id="steps"></ol>
+        <div class="controls" style="margin-top:14px"><button class="btn primary" id="fix" disabled>Rotate the token and replay</button></div>
+      </section>
+
+      <section class="panel">
+        <h2>Alerts</h2>
+        <div class="alerts" id="alerts"><div class="empty" style="padding:0">No alerts. Run a simulation to see how alerts reach people.</div></div>
+      </section>
+    </div>
+  </div>
+
+  <footer>Retries run on a schedule. In the demo, one tick equals six hours so you can watch the full cycle in under a minute. A failed event gets up to five tries. After that it is marked dead and a person is alerted.</footer>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var STEPS = [
+    ["Detect", "Every job writes a result row. The Sentinel also checks the data, not only the run."],
+    ["Retry", "Failed events wait in the dead-letter queue and replay every 6 hours, up to 5 tries."],
+    ["Diagnose", "An agent reads the logs and finds the root cause."],
+    ["Fix", "Safe fixes happen automatically. Judgment calls go to a person."],
+    ["Alert", "P0 alerts reach Claude, email and Slack."]
+  ];
+  var JOBS = [
+    { id: "crm_contact_sync", name: "CRM contact sync", runs: 188 },
+    { id: "outbound_reply_sync", name: "Outbound reply sync", runs: 92 },
+    { id: "meeting_notes_webhook", name: "Meeting notes webhook", runs: 14 },
+    { id: "enrichment_status_sync", name: "Enrichment status sync", runs: 33 },
+    { id: "task_completion_webhook", name: "Task completion webhook", runs: 376 },
+    { id: "weekly_reconciliation", name: "Weekly reconciliation", runs: 1 }
+  ];
+  var state, timers = [];
+
+  function seedSpark(i) {
+    var a = [], s = i * 7 + 3;
+    for (var k = 0; k < 24; k++) { s = (s * 31 + 11) % 97; a.push(0.35 + (s % 60) / 100); }
+    return a;
+  }
+  function fresh() {
+    state = {
+      hour: 9, day: 0, jobs: JOBS.map(function (j, i) {
+        return { id: j.id, name: j.name, runs: j.runs, errors: 0, status: "ok", last: (5 + i * 9) + " min ago", spark: seedSpark(i), bad: 0 };
+      }),
+      dlq: [], alerts: [], step: -1, stepState: {}, stepNote: {}, scenario: null, fixed: false
+    };
+  }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+  function clock() {
+    var d = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][state.day % 7];
+    var h = state.hour % 24;
+    return d + " " + (h < 10 ? "0" : "") + h + ":00";
+  }
+  function advance() { state.hour += 6; if (state.hour >= 24) { state.hour -= 24; state.day++; } }
+  function job(id) { return state.jobs.filter(function (j) { return j.id === id; })[0]; }
+
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function pill(kind, text) { return el("span", "pill " + kind, text); }
+
+  function renderJobs(flashId) {
+    var tb = $("jobs"); tb.textContent = "";
+    state.jobs.forEach(function (j) {
+      var tr = el("tr", j.id === flashId ? "flash" : "");
+      tr.appendChild(el("td", "", j.name));
+      var st = el("td");
+      st.appendChild(j.status === "ok" ? pill("ok", "Healthy") : j.status === "retrying" ? pill("warn", "Retrying") : pill("crit", "Failing"));
+      tr.appendChild(st);
+      tr.appendChild(el("td", "num mono", String(j.runs)));
+      tr.appendChild(el("td", "num mono", String(j.errors)));
+      var sp = el("td");
+      var ns = "http://www.w3.org/2000/svg";
+      var svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("class", "spark"); svg.setAttribute("viewBox", "0 0 96 22"); svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", "Runs per hour, last 24 hours");
+      j.spark.forEach(function (v, k) {
+        var r = document.createElementNS(ns, "rect");
+        var h = Math.max(3, v * 22);
+        r.setAttribute("x", k * 4); r.setAttribute("width", 3); r.setAttribute("y", 22 - h); r.setAttribute("height", h);
+        if (k >= 24 - j.bad) r.setAttribute("class", "bad");
+        svg.appendChild(r);
+      });
+      sp.appendChild(svg); tr.appendChild(sp);
+      tr.appendChild(el("td", "mono muted", j.last));
+      tb.appendChild(tr);
+    });
+  }
+  function renderDlq() {
+    var tb = $("dlq"); tb.textContent = "";
+    state.dlq.forEach(function (e) {
+      var tr = el("tr");
+      tr.appendChild(el("td", "mono", e.id));
+      tr.appendChild(el("td", "", e.jobName));
+      tr.appendChild(el("td", "mono", e.err));
+      tr.appendChild(el("td", "num mono", e.tries + " / 5"));
+      var s = el("td");
+      s.appendChild(e.state === "recovered" ? pill("ok", "Recovered") : e.state === "dead" ? pill("crit", "Dead") : pill("warn", "Waiting to retry"));
+      tr.appendChild(s); tb.appendChild(tr);
+    });
+    $("dlqEmpty").hidden = state.dlq.length > 0;
+  }
+  function renderSteps() {
+    var ol = $("steps"); ol.textContent = "";
+    STEPS.forEach(function (s, i) {
+      var st = state.stepState[i] || "idle";
+      var li = el("li", st);
+      li.appendChild(el("span", "dot", st === "done" ? "✓" : st === "fail" ? "!" : String(i + 1)));
+      var d = el("div"); d.appendChild(el("strong", "", s[0]));
+      d.appendChild(el("div", "note", state.stepNote[i] || s[1]));
+      li.appendChild(d); ol.appendChild(li);
+    });
+  }
+  function renderAlerts() {
+    var box = $("alerts"); box.textContent = "";
+    if (!state.alerts.length) { box.appendChild(el("div", "empty", "No alerts. Run a simulation to see how alerts reach people.")); box.firstChild.style.padding = "0"; return; }
+    state.alerts.forEach(function (a) {
+      var d = el("div", "alert " + a.level);
+      var top = el("div", "top");
+      top.appendChild(pill(a.level === "p0" ? "crit" : a.level === "ok" ? "ok" : "warn", a.level === "p0" ? "P0" : a.level === "ok" ? "Resolved" : "P2"));
+      a.channels.forEach(function (c) { top.appendChild(el("span", "chan", c)); });
+      top.appendChild(el("span", "when", a.when));
+      d.appendChild(top); d.appendChild(el("strong", "", a.title)); d.appendChild(el("p", "", a.body));
+      box.appendChild(d);
+    });
+  }
+  function renderSummary() {
+    var calls = 0, errs = 0, open = state.dlq.filter(function (e) { return e.state !== "recovered"; }).length;
+    state.jobs.forEach(function (j) { calls += j.runs; errs += j.errors; });
+    $("sCalls").textContent = calls; $("sErr").textContent = errs; $("sDlq").textContent = open; $("sClock").textContent = clock();
+    var h = $("health");
+    var crit = state.jobs.some(function (j) { return j.status === "failing"; });
+    var warn = state.jobs.some(function (j) { return j.status === "retrying"; });
+    h.className = crit ? "crit" : warn ? "warn" : "ok";
+    h.textContent = crit ? "Needs a person" : warn ? "Recovering" : "Healthy";
+  }
+  function render(flashId) { renderJobs(flashId); renderDlq(); renderSteps(); renderAlerts(); renderSummary(); }
+
+  function setStep(i, st, note) { state.stepState[i] = st; if (note) state.stepNote[i] = note; }
+  function pushAlert(level, channels, title, body) {
+    state.alerts.unshift({ level: level, channels: channels, title: title, body: body, when: clock() });
+  }
+  function lock(on) { $("runA").disabled = on; $("runB").disabled = on; }
+
+  function runScenario(kind) {
+    clearTimers(); fresh(); lock(true); $("fix").disabled = true;
+    var jobId = kind === "A" ? "crm_contact_sync" : "outbound_reply_sync";
+    var err = kind === "A" ? "503 Service unavailable" : "401 Token rejected";
+    state.scenario = kind; render();
+
+    later(500, function () {
+      var j = job(jobId); j.errors = 3; j.runs += 3; j.status = "retrying"; j.bad = 3; j.last = "just now";
+      ["evt_4821", "evt_4822", "evt_4823"].forEach(function (id) { state.dlq.push({ id: id, jobName: j.name, err: err, tries: 1, state: "waiting" }); });
+      setStep(0, "done", "Caught 3 failed events in " + j.name + ". Moved to the dead-letter queue.");
+      setStep(1, "active", "Try 1 of 5 failed. Next try in 6 hours.");
+      render(jobId);
+    });
+
+    var tries = kind === "A" ? 3 : 5;
+    for (var t = 2; t <= tries; t++) (function (t) {
+      later(500 + (t - 1) * 1800, function () {
+        advance();
+        var ok = kind === "A" && t === 3;
+        if (ok) {
+          state.dlq.forEach(function (e) { e.tries = t; e.state = "recovered"; });
+          var j = job(jobId); j.status = "ok"; j.last = "just now";
+          setStep(1, "done", "Try 3 of 5 succeeded. All 3 events delivered.");
+          setStep(2, "done", "Cause: provider outage, ended by itself. No code change needed.");
+          setStep(3, "done", "Nothing to fix. Data matches on both sides.");
+          setStep(4, "done", "Logged as P2. No one was paged.");
+          pushAlert("ok", ["Claude"], "Self-healed: CRM contact sync", "3 events failed with 503. Replay succeeded on try 3. No action needed.");
+          lock(false);
+        } else {
+          state.dlq.forEach(function (e) { e.tries = t; });
+          setStep(1, "active", "Try " + t + " of 5 failed with " + err + ". Next try in 6 hours.");
+          if (kind === "A" && t === 2) pushAlert("p2", ["Claude"], "Retrying: CRM contact sync", "3 events failed with 503. Replay is scheduled. No action yet.");
+        }
+        render(jobId);
+      });
+    })(t);
+
+    if (kind === "B") {
+      later(500 + 4 * 1800 + 1400, function () {
+        var j = job(jobId); j.status = "failing";
+        state.dlq.forEach(function (e) { e.state = "dead"; });
+        setStep(1, "fail", "All 5 tries failed. Events marked dead.");
+        setStep(2, "done", "Cause: the outbound tool rejects the API token (401 on every call). The token was likely rotated or revoked.");
+        setStep(3, "fail", "Cannot fix alone. Replacing a credential needs a person.");
+        render(jobId);
+      });
+      later(500 + 4 * 1800 + 2800, function () {
+        setStep(4, "active", "Sending P0 alert.");
+        pushAlert("p0", ["Claude", "Email", "Slack"], "P0: Outbound reply sync is down",
+          "3 reply events are dead after 5 tries. Cause: API token rejected (401). Action: rotate the token, then replay. Until then, replies do not reach the CRM.");
+        $("fix").disabled = false; lock(false);
+        render(jobId);
+      });
+    }
+  }
+
+  function applyFix() {
+    $("fix").disabled = true;
+    var j = job("outbound_reply_sync");
+    advance();
+    state.dlq.forEach(function (e) { e.state = "recovered"; });
+    j.status = "ok"; j.last = "just now";
+    setStep(3, "done", "Token rotated by a person. Replay started.");
+    setStep(4, "done", "P0 sent to Claude, email and Slack.");
+    pushAlert("ok", ["Claude", "Slack"], "Resolved: Outbound reply sync", "Token rotated. All 3 dead events replayed and delivered. Job is healthy.");
+    render("outbound_reply_sync");
+  }
+
+  $("runA").onclick = function () { runScenario("A"); };
+  $("runB").onclick = function () { runScenario("B"); };
+  $("fix").onclick = applyFix;
+  $("reset").onclick = function () { clearTimers(); fresh(); lock(false); $("fix").disabled = true; render(); };
+
+  fresh(); render();
+})();
+</script>
+</body>
+</html>
